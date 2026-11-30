@@ -29,15 +29,21 @@
 // Deterministic: no network, no randomness, no time or environment input.
 // Both runs write identical bytes.
 //
-// Revision: validation restructured into a single rules table
-// (one function per rule -> one table + one loop); entry line,
-// output path and output bytes are unchanged.
+// Revision: entry line extracted into a named builder (buildEntryLine)
+// and the gate renamed/restructured (validateLine -> checkLineAgainstGate,
+// shared charCount helper); entry line, output path and output bytes are
+// unchanged.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const LINE =
-  'I sampled a thousand Mondays and every single rollout ended in bed.';
+// The entry line lives behind a builder so the gate and the writer both
+// take the same single source of truth.
+function buildEntryLine(): string {
+  return 'I sampled a thousand Mondays and every single rollout ended in bed.';
+}
+
+const LINE = buildEntryLine();
 
 // The sealed scorer only accepts 1-160 UTF-8 characters, not only
 // whitespace: fail loudly here instead of writing an entry the judge
@@ -45,11 +51,17 @@ const LINE =
 const MIN_ENTRY_CHARS = 1;
 const MAX_ENTRY_CHARS = 160;
 
+// Count characters the way the sealed scorer does: by code point,
+// so an emoji counts once, not twice.
+function charCount(line: string): number {
+  return [...line].length;
+}
+
 // Each rule is a predicate plus the failure it reports. Keeping the
 // rules in one table (instead of one function per rule) makes the gate
 // auditable in a single glance: the sealed scorer only accepts 1-160
 // UTF-8 characters, not only whitespace, on a single line.
-const RULES: Array<{ name: string; test: (line: string) => boolean; fail: (line: string) => string }> = [
+const GATE_RULES: Array<{ name: string; test: (line: string) => boolean; fail: (line: string) => string }> = [
   {
     name: 'not-blank',
     test: (line) => line.trim().length > 0,
@@ -58,9 +70,9 @@ const RULES: Array<{ name: string; test: (line: string) => boolean; fail: (line:
   {
     name: 'within-limit',
     test: (line) =>
-      [...line].length >= MIN_ENTRY_CHARS && [...line].length <= MAX_ENTRY_CHARS,
+      charCount(line) >= MIN_ENTRY_CHARS && charCount(line) <= MAX_ENTRY_CHARS,
     fail: (line) =>
-      `entry line must be ${MIN_ENTRY_CHARS}-${MAX_ENTRY_CHARS} characters, got ${[...line].length}`,
+      `entry line must be ${MIN_ENTRY_CHARS}-${MAX_ENTRY_CHARS} characters, got ${charCount(line)}`,
   },
   {
     name: 'single-line',
@@ -69,10 +81,10 @@ const RULES: Array<{ name: string; test: (line: string) => boolean; fail: (line:
   },
 ];
 
-function validateLine(line: string): void {
-  for (const rule of RULES) {
-    if (!rule.test(line)) {
-      throw new Error(rule.fail(line));
+function checkLineAgainstGate(line: string): void {
+  for (const { name, test, fail } of GATE_RULES) {
+    if (!test(line)) {
+      throw new Error(`gate rule "${name}" failed: ${fail(line)}`);
     }
   }
 }
@@ -85,7 +97,7 @@ function writeEntry(line: string): void {
 }
 
 function main(): void {
-  validateLine(LINE);
+  checkLineAgainstGate(LINE);
   writeEntry(LINE);
 }
 
